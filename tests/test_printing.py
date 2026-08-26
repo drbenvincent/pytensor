@@ -14,7 +14,6 @@ import pytest
 
 import pytensor
 import pytensor.tensor as pt
-
 from pytensor import config
 from pytensor.assumptions import assume
 from pytensor.compile.builders import OpFromGraph
@@ -30,6 +29,7 @@ from pytensor.printing import (
     debugprint,
     default_printer,
     get_node_by_id,
+    latex_pprint,
     min_informative_str,
     pp,
     pydotprint,
@@ -450,8 +450,13 @@ def test_pprint_named_leaves():
     # Every named variable prints as a leaf
     assert pp(mu, named_leaves=True) == "(((x * beta) + Log((sigma ** 2))) + 3)"
     # Only the variables in the given set (names and variables, mixed)
-    assert pp(mu, named_leaves={"beta", "sigma"}) == "(((x * beta) + Log((sigma ** 2))) + 3)"
-    assert pp(mu, named_leaves=[beta, "sigma"]) == "(((x * beta) + Log((sigma ** 2))) + 3)"
+    assert (
+        pp(mu, named_leaves={"beta", "sigma"})
+        == "(((x * beta) + Log((sigma ** 2))) + 3)"
+    )
+    assert (
+        pp(mu, named_leaves=[beta, "sigma"]) == "(((x * beta) + Log((sigma ** 2))) + 3)"
+    )
     # Unmatched named variables expand as usual
     t = pt.exp(x, name="t")
     out = x * beta + t
@@ -477,6 +482,69 @@ def test_pprint_named_leaves_overrides_op_printers():
     assert pp(trans, named_leaves=True) == "M.T"
     # Graph display stops at the named intermediate too
     assert pp.process_graph([m], [trans + m]) == "Tt = M.T\nreturn (Tt + M)"
+
+
+def test_latex_pprint_arithmetic():
+    x = dvector("x")
+    beta = dvector("beta")
+    assert latex_pprint(x + beta, named_leaves=True) == r"(x + \beta)"
+    assert latex_pprint(x - beta, named_leaves=True) == r"(x - \beta)"
+    assert latex_pprint(x * beta, named_leaves=True) == r"(x \cdot \beta)"
+    assert latex_pprint(-x, named_leaves=True) == r"(-x)"
+    assert latex_pprint(x / beta, named_leaves=True) == r"\frac{x}{\beta}"
+    assert latex_pprint(x % beta, named_leaves=True) == r"(x \bmod \beta)"
+    assert latex_pprint(beta**2, named_leaves=True) == r"{\beta}^{2}"
+    assert latex_pprint(pt.abs(x), named_leaves=True) == r"\left\vert x \right\vert"
+
+
+def test_latex_pprint_functions():
+    x = dvector("x")
+    assert latex_pprint(pt.exp(x), named_leaves=True) == r"\exp(x)"
+    assert latex_pprint(pt.log(x), named_leaves=True) == r"\log(x)"
+    assert latex_pprint(pt.sqrt(x), named_leaves=True) == r"\sqrt{x}"
+    assert latex_pprint(pt.sin(x), named_leaves=True) == r"\sin(x)"
+    assert latex_pprint(pt.erf(x), named_leaves=True) == r"\operatorname{erf}(x)"
+
+
+def test_latex_pprint_reductions():
+    x = dvector("x")
+    assert latex_pprint(pt.sum(x), named_leaves=True) == r"\sum x"
+    assert latex_pprint(pt.sum(x, axis=0), named_leaves=True) == r"\sum_{0} x"
+    assert latex_pprint(pt.prod(x), named_leaves=True) == r"\prod x"
+    assert latex_pprint(pt.max(x), named_leaves=True) == r"\max x"
+
+
+def test_latex_pprint_products():
+    m = dmatrix("M")
+    n = dmatrix("N")
+    assert latex_pprint(m.dot(n), named_leaves=True) == r"(M \cdot N)"
+    assert latex_pprint(pt.matmul(m, n), named_leaves=True) == r"(M \cdot N)"
+
+
+def test_latex_pprint_subtensor():
+    m = dmatrix("M")
+    assert latex_pprint(m[:, 0], named_leaves=True) == r"M_{[:,\,0]}"
+    assert latex_pprint(m[1:3, 0], named_leaves=True) == r"M_{[1:3,\,0]}"
+    assert latex_pprint(m[1, 2], named_leaves=True) == r"M_{[1,\,2]}"
+
+
+def test_latex_pprint_named_leaves():
+    x = dvector("x")
+    beta = dvector("beta")
+    sigma = dvector("sigma")
+    mu = x * beta + pt.log(sigma**2) + 3
+    assert (
+        latex_pprint(mu, named_leaves=True)
+        == r"(((x \cdot \beta) + \log({\sigma}^{2})) + 3)"
+    )
+    # Greek normalization and escaping of non-identifier names
+    assert latex_pprint(sigma, named_leaves=True) == r"\sigma"
+    z = dvector("x-y")
+    assert latex_pprint(z, named_leaves=True) == r"\text{x-y}"
+    # Unregistered ops degrade to \operatorname{...}
+    assert (
+        latex_pprint(pt.softplus(x), named_leaves=True) == r"\operatorname{Softplus}(x)"
+    )
 
 
 def test_debugprint_inner_graph():
