@@ -13,6 +13,8 @@ import numpy as np
 import pytest
 
 import pytensor
+import pytensor.tensor as pt
+
 from pytensor import config
 from pytensor.assumptions import assume
 from pytensor.compile.builders import OpFromGraph
@@ -437,6 +439,44 @@ def test_pprint():
     x = dvector()
     y = x[1]
     assert pp(y) == "<Vector(float64, shape=(?,))>[1]"
+
+
+def test_pprint_named_leaves():
+    x = dvector("x")
+    beta = dvector("beta")
+    sigma = dvector("sigma")
+    mu = x * beta + pt.log(sigma**2) + 3
+
+    # Every named variable prints as a leaf
+    assert pp(mu, named_leaves=True) == "(((x * beta) + Log((sigma ** 2))) + 3)"
+    # Only the variables in the given set (names and variables, mixed)
+    assert pp(mu, named_leaves={"beta", "sigma"}) == "(((x * beta) + Log((sigma ** 2))) + 3)"
+    assert pp(mu, named_leaves=[beta, "sigma"]) == "(((x * beta) + Log((sigma ** 2))) + 3)"
+    # Unmatched named variables expand as usual
+    t = pt.exp(x, name="t")
+    out = x * beta + t
+    assert pp(out, named_leaves={"beta"}) == "((x * beta) + Exp(x))"
+    # The top-level expression is always expanded, even when named
+    mu.name = "mu"
+    assert pp(mu, named_leaves=True) == "(((x * beta) + Log((sigma ** 2))) + 3)"
+    assert pp(mu, named_leaves={"mu"}) == pp(mu)
+    # named_leaves=False (or None) behaves as the plain call
+    assert pp(mu, named_leaves=False) == "(((x * \\beta) + Log((sigma ** 2))) + 3)"
+    assert pp(mu) == pp(mu, named_leaves=False)
+
+
+def test_pprint_named_leaves_overrides_op_printers():
+    m = dmatrix("M")
+    trans = m.T
+    trans.name = "Tt"
+    # Named intermediate takes precedence over the DimShuffle op printer
+    assert pp(trans + m, named_leaves=True) == "(Tt + M)"
+    # ...while the op printer still applies without named_leaves
+    assert pp(trans + m) == "(M.T + M)"
+    # The top-level expression is expanded
+    assert pp(trans, named_leaves=True) == "M.T"
+    # Graph display stops at the named intermediate too
+    assert pp.process_graph([m], [trans + m]) == "Tt = M.T\nreturn (Tt + M)"
 
 
 def test_debugprint_inner_graph():

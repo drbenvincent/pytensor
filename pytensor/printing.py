@@ -1757,6 +1757,23 @@ class LeafPrinter(Printer):
 leaf_printer = LeafPrinter()
 
 
+class NamedLeafPrinter(Printer):
+    """Print a named `Variable` as a leaf, using its raw name.
+
+    Unlike `LeafPrinter`, no greek-name normalization is applied.
+    """
+
+    def process(self, output, pstate):
+        if output in pstate.memo:
+            return pstate.memo[output]
+        r = output.name if output.name is not None else str(output)
+        pstate.memo[output] = r
+        return r
+
+
+named_leaf_printer = NamedLeafPrinter()
+
+
 class ConstantPrinter(Printer):
     def process(self, output, pstate):
         if output in pstate.memo:
@@ -1788,10 +1805,37 @@ class DefaultPrinter(Printer):
 default_printer = DefaultPrinter()
 
 
+def _named_leaves_condition(named_leaves, top):
+    """Build the condition matching the `Variable`s that must print as leaves.
+
+    The top-level expression is never matched: it is always expanded.
+    """
+    if named_leaves is True:
+        return lambda pstate, r: r is not top and r.name is not None
+    if isinstance(named_leaves, str | Variable):
+        named_leaves = (named_leaves,)
+    names = frozenset(n for n in named_leaves if isinstance(n, str))
+    variables = frozenset(v for v in named_leaves if isinstance(v, Variable))
+
+    def condition(pstate, r):
+        if r is top:
+            return False
+        return (r.name is not None and r.name in names) or r in variables
+
+    return condition
+
+
 class PPrinter(Printer):
     def __init__(self):
         self.printers: list[tuple[Op | type | Callable, Printer]] = []
         self.printers_dict: dict[Op | type | Callable, Printer] = {}
+        # (condition, printer) pair checked before the op registrations in
+        # `printers_dict`, so that overrides (e.g. named leaves) take
+        # precedence over them.
+        self.override: tuple[Callable, Printer] | None = None
+        # Printer used for named-leaf variables by `named_leaves` mode;
+        # dialects (e.g. LaTeX) replace it to control how names are rendered.
+        self.named_leaf_printer: Printer = named_leaf_printer
 
     def assign(self, condition: Op | type | Callable, printer: Printer):
         if isinstance(condition, Op | type):
@@ -1799,11 +1843,48 @@ class PPrinter(Printer):
         else:
             self.printers.insert(0, (condition, printer))
 
-    def process(self, r: Variable, pstate: PrinterState | None = None) -> str:
+    def process(
+        self,
+        r: Variable,
+        pstate: PrinterState | None = None,
+        named_leaves: Literal[True, False]
+        | str
+        | Variable
+        | Sequence[str | Variable]
+        | None = None,
+    ) -> str:
+        """Construct a string representation for a `Variable`.
+
+        Parameters
+        ----------
+        r
+            The variable to print.
+        pstate
+            An existing `PrinterState` (or a dict of its properties) to
+            continue a traversal; a fresh state is created when omitted.
+        named_leaves
+            Stop the expansion at named `Variable`s instead of expanding
+            them. `True` stops at any variable with a name; a string, a
+            `Variable`, or an iterable of them stops only at the matching
+            ones. The top-level expression is always expanded.
+        """
+        named_leaves_active = named_leaves is not None and named_leaves is not False
+        if named_leaves_active:
+            self = self.clone()
+            self.override = (
+                _named_leaves_condition(named_leaves, r),
+                self.named_leaf_printer,
+            )
         if pstate is None:
             pstate = PrinterState(pprinter=self)
         elif isinstance(pstate, dict):
             pstate = PrinterState(pprinter=self, **pstate)
+        elif named_leaves_active:
+            pstate.pprinter = self
+        if self.override is not None:
+            condition, printer = self.override
+            if condition(pstate, r):
+                return printer.process(r, pstate)
         if getattr(r, "owner", None) is not None:
             if r.owner.op in self.printers_dict:
                 return self.printers_dict[r.owner.op].process(r, pstate)
@@ -1837,8 +1918,10 @@ class PPrinter(Printer):
             strings = [(0, "inputs: " + ", ".join(str(x) for x in [*inputs, *updates]))]
         else:
             strings = []
-        pprinter = self.clone_assign(
-            lambda pstate, r: r.name is not None and r is not current, leaf_printer
+        pprinter = self.clone()
+        pprinter.override = (
+            lambda pstate, r: r.name is not None and r is not current,
+            leaf_printer,
         )
         inv_updates = {b: a for (a, b) in updates.items()}
         i = 1
@@ -1869,11 +1952,11 @@ class PPrinter(Printer):
         strings.sort()
         return "\n".join(s[1] for s in strings)
 
-    def __call__(self, *args):
+    def __call__(self, *args, named_leaves=None):
         if len(args) == 1:
-            return self.process(*args)
+            return self.process(*args, named_leaves=named_leaves)
         elif len(args) == 2 and isinstance(args[1], PrinterState | dict):
-            return self.process(*args)
+            return self.process(*args, named_leaves=named_leaves)
         elif len(args) > 2:
             return self.process_graph(*args)
         else:
@@ -1913,6 +1996,15 @@ pp = pprint
 """
 Print to the terminal a math-like expression.
 """
+
+
+def __getattr__(name):
+    if name == "latex_pprint":
+        from pytensor.tensor.latex import latex_pprint
+
+        return latex_pprint
+    raise AttributeError(f"module 'pytensor.printing' has no attribute {name!r}")
+
 
 # colors not used: orange, amber#FFBF00, purple, pink,
 # used by default: green, blue, grey, red
