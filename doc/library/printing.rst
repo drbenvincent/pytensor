@@ -78,6 +78,35 @@ iteration number or other kinds of information in the name.
     To make graphs legible, :func:`pp` hides some Ops that are actually in the graph.  For example,
     automatic DimShuffles are not shown.
 
+:func:`pp` always expands named intermediate variables.  Pass
+``named_leaves=True`` to :func:`pp` to stop the expansion at any named
+variable, or pass a name or `Variable` (or an iterable of them) to stop
+at a specific set:
+
+>>> from pytensor import tensor as pt
+>>> from pytensor.printing import pp
+>>> x = pt.dvector('x')
+>>> beta = pt.dvector('beta')
+>>> z = x * beta
+>>> z.name = 'mu0'
+>>> mu = z + 3
+>>> pp(mu)
+'((x * \\beta) + 3)'
+>>> pp(mu, named_leaves=True)
+'(mu0 + 3)'
+
+:func:`pytensor.printing.latex_pprint` renders expressions as LaTeX,
+with op patterns (``\cdot``, ``\frac{a}{b}``, ``\sum``), Greek-letter
+name normalization (``beta`` -> ``\beta``), and a generic
+``\operatorname{Op}(args)`` fallback for ops without a dedicated
+registration.  It accepts the same ``named_leaves`` argument:
+
+>>> from pytensor.printing import latex_pprint
+>>> latex_pprint(mu, named_leaves=True)
+'(mu0 + 3)'
+>>> latex_pprint(x / beta, named_leaves=True)
+'\\frac{x}{\\beta}'
+
 
 2) The second function to print a graph is :func:`pytensor.printing.debugprint`
 
@@ -191,5 +220,20 @@ Reference
    Just a shortcut to :func:`pytensor.printing.pp`
 
 .. autofunction:: pytensor.printing.pp(*args)
+
+.. function:: pytensor.printing.latex_pprint(expr, named_leaves=None)
+
+   Render a symbolic expression as a LaTeX string, the way
+   :func:`pytensor.printing.pp` renders math-like text.  Ops get
+   LaTeX patterns (``a * b`` -> ``a \cdot b``, ``a / b`` ->
+   ``\frac{a}{b}``, ``sum`` -> ``\sum``), Greek-letter names are
+   normalized (``beta`` -> ``\beta``), and ops without a dedicated
+   registration print as ``\operatorname{Op}(args)``.
+
+   :param expr: a symbolic variable
+   :param named_leaves: same semantics as the ``named_leaves`` argument
+       of :meth:`pytensor.printing.PPrinter.process`: ``True`` stops the
+       expansion at any named variable; a name, a `Variable`, or an
+       iterable of them stops only at the matching variables.
 
 .. autofunction:: pytensor.printing.pydotprint
